@@ -99,7 +99,6 @@ textarea{resize:vertical}
 <div class="view" id="vList">
  <div class="top"><h1>📖 レシピ帳</h1><button class="add" id="add">＋ 登録</button><button class="gear" id="gear" aria-label="設定">⚙</button></div>
  <input class="search" id="q" type="search" placeholder="レシピ・材料を検索">
- <div class="chips" id="chips"></div>
  <div class="cards" id="cards"></div>
 </div>
 
@@ -107,7 +106,6 @@ textarea{resize:vertical}
 <div class="view" id="vClip" hidden>
  <div class="top"><button class="icon" id="clipBack">‹ 戻る</button><h1>✂️ ClipFlow</h1></div>
  <div class="card">
-  <div class="tabs" id="tabs"></div>
   <div id="drop"><b>スクリーンショットを追加</b><br><span class="mute">タップして選択(複数枚OK・順番どおりだと精度UP)</span></div>
   <input type="file" id="file" accept="image/*" multiple hidden>
   <div id="thumbs"></div>
@@ -156,12 +154,10 @@ const firebaseConfig = {
 };
 try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js'); } catch(e){}
 const KINDS={
- recipe:{label:"🍳 レシピ",short:"レシピ",icon:"🍳",hint:"料理のレシピ。meta=人数・調理時間など。セクション: 材料(type=list, 「名前 分量」形式)、作り方(type=steps)、ポイント(type=list)。"},
- howto:{label:"🛠 手順",short:"手順",icon:"🛠",hint:"手順書・ハウツー。meta=所要時間・必要なものなど。セクション: 準備(list)、手順(steps)、注意点(list)。"},
- memo:{label:"📝 メモ",short:"メモ",icon:"📝",hint:"内容に合わせて最適な見出しとセクションを自分で決める。時系列や論理の流れに沿って並べる。"}
+ recipe:{label:"🍳 レシピ",short:"レシピ",icon:"🍳",hint:"料理のレシピ。meta=人数・調理時間など。セクション: 材料(type=list, 「名前 分量」形式)、作り方(type=steps)、ポイント(type=list)。"}
 };
 const $=id=>document.getElementById(id);
-let notes=[],filter="recipe",query="",kind="recipe",files=[],preview=null,cur=null,draft=null,draftNew=false,busy=false;
+let notes=[],filter="all",query="",kind="recipe",files=[],preview=null,cur=null,draft=null,draftNew=false,busy=false;
 let col=null,mode="local";
 
 /* ---------- 設定・保存(Firebaseで同期) ---------- */
@@ -207,13 +203,11 @@ const imgOf=(n,id)=>id?n.images.find(i=>i.id===id):null;
 
 /* 一覧 */
 function renderList(){
- const ch=$("chips");ch.innerHTML="";
- [["all","すべて"],...Object.keys(KINDS).map(k=>[k,KINDS[k].short])].forEach(([k,l])=>{const b=el("button",k===filter?"on":"",l);b.onclick=()=>{filter=k;renderList()};ch.appendChild(b)});
  const q=query.trim().toLowerCase();
  const list=notes.filter(n=>(filter==="all"||n.kind===filter)&&(!q||(n.title+n.summary+n.sections.map(s=>s.items.join(" ")).join(" ")).toLowerCase().includes(q)));
  const c=$("cards");c.innerHTML="";
  if(!list.length){const e=el("div","empty",notes.length?"該当なし":"まだありません。右下の「＋ 登録」から追加しましょう");e.style.gridColumn="1/-1";c.appendChild(e);return}
- list.forEach(n=>{const d=el("div","rc");const p=el("div","ph");const h=imgOf(n,n.hero);if(h){const i=new Image();i.src=h.src;p.appendChild(i)}else p.textContent=(KINDS[n.kind]||KINDS.memo).icon;
+ list.forEach(n=>{const d=el("div","rc");const p=el("div","ph");const h=imgOf(n,n.hero);if(h){const i=new Image();i.src=h.src;p.appendChild(i)}else p.textContent=KINDS.recipe.icon;
   const t=el("div","tx");t.append(el("div","t",n.title),el("div","m",n.meta.slice(0,2).map(m=>m.value).join(" ・ ")));d.append(p,t);d.onclick=()=>openDetail(n);c.appendChild(d)})}
 $("q").oninput=e=>{query=e.target.value;renderList()};
 
@@ -303,8 +297,8 @@ $("detDel").onclick=async e=>{if(!delArm){delArm=1;e.target.textContent="もう�
  delArm=0;e.target.textContent="削除";try{await delNote(cur);toast("削除しました");show("vList")}catch(_){toast("削除に失敗しました")}};
 
 /* ---------- 登録(ClipFlow) ---------- */
-function renderTabs(){const t=$("tabs");t.innerHTML="";for(const k in KINDS){const b=el("button",k===kind?"on":"",KINDS[k].label);b.onclick=()=>{kind=k;renderTabs()};t.appendChild(b)}}
-$("add").onclick=()=>{kind=filter==="all"?"recipe":filter;renderTabs();$("err").textContent="";show("vClip")};
+function renderTabs(){}
+$("add").onclick=()=>{kind="recipe";$("err").textContent="";show("vClip")};
 $("clipBack").onclick=()=>show("vList");
 function resetClip(){files=[];preview=null;$("txt").value="";$("preview").innerHTML="";renderThumbs();setClipBar(false)}
 function toImg(blob){return new Promise((res,rej)=>{const u=URL.createObjectURL(blob),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);res(i)};i.onerror=rej;i.src=u})}
@@ -363,7 +357,7 @@ function setClipBar(hasPreview){const b=$("clipBar");b.innerHTML="";
  if(!hasPreview){const g=el("button","btn","まとめる");g.id="go";g.onclick=run;b.appendChild(g);return}
  const a=el("button","ghost","やり直す");a.onclick=()=>{preview=null;$("preview").innerHTML="";setClipBar(false)};
  const e=el("button","ghost","編集");e.onclick=()=>openEdit(preview,true);
- const s=el("button","btn","保存");s.onclick=async()=>{s.disabled=true;try{const n=await putNote(preview);filter=n.kind;toast("一覧に追加しました");resetClip();show("vList")}catch(_){s.disabled=false}};
+ const s=el("button","btn","保存");s.onclick=async()=>{s.disabled=true;try{const n=await putNote(preview);toast("一覧に追加しました");resetClip();show("vList")}catch(_){s.disabled=false}};
  b.append(a,e,s)}
 async function run(){
  if(busy)return;const text=$("txt").value.trim();$("err").textContent="";
@@ -393,8 +387,7 @@ function openEdit(n,isNew){draft=JSON.parse(JSON.stringify(n));draftNew=isNew;re
 function inp(val,ph,fn){const i=el("input");i.type="text";i.value=val;i.placeholder=ph||"";i.oninput=()=>fn(i.value);return i}
 function renderEdit(){
  const b=$("edBody");const y=scrollY;b.innerHTML="";const d=draft;
- const c1=el("div","card");c1.append(el("div","lbl","タイトル"),inp(d.title,"",v=>d.title=v),el("div","lbl","ひとこと説明"),inp(d.summary,"",v=>d.summary=v),el("div","lbl","種類"));
- const ks=el("select");for(const k in KINDS){const o=el("option","",KINDS[k].label);o.value=k;if(k===d.kind)o.selected=true;ks.appendChild(o)}ks.onchange=()=>d.kind=ks.value;c1.appendChild(ks);b.appendChild(c1);
+ const c1=el("div","card");c1.append(el("div","lbl","タイトル"),inp(d.title,"",v=>d.title=v),el("div","lbl","ひとこと説明"),inp(d.summary,"",v=>d.summary=v));b.appendChild(c1);
  // 情報(人数・時間など)
  const c2=el("div","card");c2.appendChild(el("div","lbl","情報(人数・時間など)"));
  d.meta.forEach((m,i)=>{const r=el("div","erow");const x=el("button","ghost red","×");x.onclick=()=>{d.meta.splice(i,1);renderEdit()};r.append(inp(m.label,"項目",v=>m.label=v),inp(m.value,"内容",v=>m.value=v),x);c2.appendChild(r)});
@@ -428,8 +421,8 @@ $("edSave").onclick=async()=>{const bt=$("edSave");bt.disabled=true;
  const n=draft;n.meta=n.meta.filter(m=>m.value.trim());n.sections=n.sections.filter(s=>s.heading.trim()||s.items.length);
  if(!n.title.trim())n.title="無題";
  try{
-  if(draftNew){preview=n;const s=await putNote(n);filter=s.kind;toast("一覧に追加しました");resetClip();show("vList")}
-  else{const s=await putNote(n);cur=s;filter=filter==="all"?"all":s.kind;toast("保存しました");openDetail(s)}
+  if(draftNew){preview=n;const s=await putNote(n);toast("一覧に追加しました");resetClip();show("vList")}
+  else{const s=await putNote(n);cur=s;toast("保存しました");openDetail(s)}
  }catch(e){}bt.disabled=false};
 
 /* ---------- 切り抜き調整 ---------- */
