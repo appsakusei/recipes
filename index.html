@@ -83,6 +83,10 @@ textarea{resize:vertical}
 .scalebox .line{display:flex;gap:6px;align-items:center;margin-top:6px}
 .scalebox .line select{flex:1;min-width:0}.scalebox .line input{width:84px;flex:none}
 .chk{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px;color:var(--mute)}.chk input{width:auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+.busy{display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 14px;text-align:center}
+.spin{width:44px;height:44px;border:5px solid var(--accent2);border-top-color:var(--accent);border-radius:50%;animation:spin .9s linear infinite}
+.busy b{font-size:16px}
 #crop{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px;gap:12px}
 #crop[hidden]{display:none}
 #cw{position:relative;touch-action:none;user-select:none;overflow:hidden;line-height:0}
@@ -362,12 +366,16 @@ function setClipBar(hasPreview){const b=$("clipBar");b.innerHTML="";
 async function run(){
  if(busy)return;const text=$("txt").value.trim();$("err").textContent="";
  if(!files.length&&!text){$("err").textContent="画像か文章を入れてください。";return}
- busy=true;const g=$("go");g.disabled=true;g.textContent="読み取り中…(数十秒)";
+ busy=true;const g=$("go");g.disabled=true;g.textContent="作成中…";
+ $("preview").innerHTML="";const bz=el("div","card busy");const sec=el("div","mute","経過 0 秒");
+ bz.append(el("div","spin"),el("b","","レシピを作成中です…"),el("div","mute","写真と文章を読み取っています。画面はそのままでお待ちください(30秒〜1分ほど)"),sec);
+ $("preview").appendChild(bz);const t0=Date.now(),tm=setInterval(()=>{sec.textContent="経過 "+Math.round((Date.now()-t0)/1000)+" 秒"},1000);
+ scrollTo({top:$("preview").offsetTop-10,behavior:"smooth"});
  try{
   const r=await askAI(prompt_(text),files.map(f=>f.b64));
-  preview=build(r);$("preview").innerHTML="";$("preview").appendChild(el("div","card")).appendChild(noteBody(preview));setClipBar(true);
+  clearInterval(tm);preview=build(r);$("preview").innerHTML="";$("preview").appendChild(el("div","card")).appendChild(noteBody(preview));setClipBar(true);
   scrollTo({top:$("preview").offsetTop-10,behavior:"smooth"});
- }catch(e){$("err").textContent="失敗しました: "+(e&&e.message||e);g.disabled=false;g.textContent="まとめる"}
+ }catch(e){clearInterval(tm);$("preview").innerHTML="";$("err").textContent="失敗しました: "+(e&&e.message||e);g.disabled=false;g.textContent="まとめる"}
  busy=false}
 function build(r){
  const images=[],map={};let k=0;
