@@ -137,6 +137,7 @@ textarea{resize:vertical}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+import { getAI, getGenerativeModel, GoogleAIBackend } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 const firebaseConfig = {
   apiKey: "AIzaSyB2ihx0FQhZTUD5bS0I7HVXD7WoijxRGBo",
@@ -158,7 +159,7 @@ let col=null,mode="local";
 
 /* ---------- 設定・保存(Firebaseで同期) ---------- */
 const LS={get(k,d){try{const v=localStorage.getItem("recipes."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("recipes."+k,JSON.stringify(v))}catch(e){}}};
-let cfg=LS.get("cfg",{code:"",key:""}),fdb=null,sid="";
+let cfg=LS.get("cfg",{code:""}),fdb=null,fapp=null,sid="";
 const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 function setSync(t){if(t.startsWith("⚠"))toast(t.slice(1).trim())}
 function sheet(nodes,lock){const s=$("sheet");s.textContent="";s.append(...nodes);$("bg").classList.add("show");$("bg").dataset.lock=lock?"1":""}
@@ -171,17 +172,15 @@ function setupFlow(){return new Promise(res=>{
  const r=el("div","row");r.appendChild(go);
  sheet([el("h3","","はじめの設定"),el("div","lbl","合言葉(同じ合言葉を入れた端末と、レシピを共有します)"),code,gen,el("div","mute","「ふたりのタスク」と同じ合言葉でOKです。他の人には教えないでください。"),r],true)})}
 function openSettings(){
- const key=el("input");key.type="password";key.placeholder="sk-ant-...";key.value=cfg.key||"";key.autocomplete="off";
- const ok=el("button","btn","保存");ok.onclick=()=>{cfg.key=key.value.trim();LS.set("cfg",cfg);closeSheet();toast("保存しました")};
  const cl=el("button","ghost","閉じる");cl.onclick=closeSheet;
  const rc=el("button","ghost red","合言葉を変える");rc.onclick=()=>{cfg.code="";LS.set("cfg",cfg);location.reload()};
- const r=el("div","row");r.append(cl,ok);
- sheet([el("h3","","設定"),el("div","lbl","Claude APIキー(写真・文章をまとめるのに使います)"),key,el("div","mute","この端末にだけ保存され、同期されません。使った分だけ利用料がかかります。スマホごとに入力してください。"),r,el("div","lbl","合言葉"),el("div","","●●●●●●(設定済み)"),rc])}
+ const r=el("div","row");r.append(cl,rc);
+ sheet([el("h3","","設定"),el("div","lbl","合言葉"),el("div","","●●●●●●(設定済み)"),el("div","mute","同じ合言葉を入れた端末と、レシピを共有します。"),r])}
 $("gear").onclick=openSettings;
 async function initStore(){
  if(!cfg.code)await setupFlow();
  sid=(await sha("space:"+cfg.code)).slice(0,32);
- const app=initializeApp(firebaseConfig);
+ const app=fapp=initializeApp(firebaseConfig);
  try{fdb=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){fdb=getFirestore(app)}
  try{await signInAnonymously(getAuth(app))}catch(e){toast("ログインできません。通信状況を確認してください");return}
  onSnapshot(collection(fdb,"spaces",sid,"recipes"),s=>{notes=s.docs.map(d=>d.data()).sort((a,b)=>(b.updated||0)-(a.updated||0));renderList();if(cur&&!$("vDetail").hidden){const n=notes.find(x=>x.id===cur.id);if(n){cur=n;$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n))}}},()=>toast("レシピを読み込めません(Firestoreのルールを確認)"))}
@@ -276,14 +275,22 @@ ${KINDS[kind].hint}
 ${text||"(なし)"}
 """`}
 
-async function askClaude(text,imgs){
- const content=[];imgs.forEach((b,i)=>{content.push({type:"text",text:"画像"+i+":"});content.push({type:"image",source:{type:"base64",media_type:"image/jpeg",data:b}})});
- content.push({type:"text",text});
- const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":cfg.key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:"claude-sonnet-5-5",max_tokens:4096,messages:[{role:"user",content}]})});
- if(!res.ok){let m="";try{m=(await res.json()).error.message}catch(e){}throw new Error(res.status===401?"APIキーが正しくありません(設定で確認してください)":"AIの呼び出しに失敗しました("+res.status+") "+m)}
- const j=await res.json();const t=(j.content||[]).map(c=>c.text||"").join("");
- const a=t.indexOf("{"),b=t.lastIndexOf("}");if(a<0||b<a)throw new Error("結果を読み取れませんでした。もう一度試してください。");
- return JSON.parse(t.slice(a,b+1))}
+const MODELS=["gemini-3.5-flash","gemini-3.5-flash-lite"];
+async function askAI(text,imgs){
+ const ai=getAI(fapp,{backend:new GoogleAIBackend()});
+ const parts=[];imgs.forEach((b,i)=>{parts.push({text:"画像"+i+":"});parts.push({inlineData:{mimeType:"image/jpeg",data:b}})});parts.push({text});
+ let last=null;
+ for(const model of MODELS){
+  try{
+   const m=getGenerativeModel(ai,{model,generationConfig:{responseMimeType:"application/json"}});
+   const t=(await m.generateContent(parts)).response.text();
+   const a=t.indexOf("{"),b=t.lastIndexOf("}");if(a<0||b<a)throw new Error("結果を読み取れませんでした。もう一度試してください。");
+   return JSON.parse(t.slice(a,b+1))
+  }catch(e){last=e}}
+ const m=String(last&&last.message||last);
+ if(/403|PERMISSION|has not been used|disabled|not enabled/i.test(m))throw new Error("AI機能が有効になっていません(FirebaseコンソールでAI Logicを有効にしてください)");
+ if(/429|quota|RESOURCE_EXHAUSTED/i.test(m))throw new Error("AIの無料枠の上限に達しました。しばらくしてからもう一度試してください。");
+ throw new Error(m)}
 function setClipBar(hasPreview){const b=$("clipBar");b.innerHTML="";
  if(!hasPreview){const g=el("button","btn","まとめる");g.id="go";g.onclick=run;b.appendChild(g);return}
  const a=el("button","ghost","やり直す");a.onclick=()=>{preview=null;$("preview").innerHTML="";setClipBar(false)};
@@ -295,8 +302,7 @@ async function run(){
  if(!files.length&&!text){$("err").textContent="画像か文章を入れてください。";return}
  busy=true;const g=$("go");g.disabled=true;g.textContent="読み取り中…(数十秒)";
  try{
-  if(!cfg.key){openSettings();throw new Error("先にAPIキーを設定してください。");}
-  const r=await askClaude(prompt_(text),files.map(f=>f.b64));
+  const r=await askAI(prompt_(text),files.map(f=>f.b64));
   preview=build(r);$("preview").innerHTML="";$("preview").appendChild(el("div","card")).appendChild(noteBody(preview));setClipBar(true);
   scrollTo({top:$("preview").offsetTop-10,behavior:"smooth"});
  }catch(e){$("err").textContent="失敗しました: "+(e&&e.message||e);g.disabled=false;g.textContent="まとめる"}
