@@ -76,6 +76,13 @@ textarea{resize:vertical}
 #sheet{background:var(--card);border-radius:16px;padding:18px;width:min(460px,100%);max-height:90vh;overflow:auto}
 #sheet h3{margin:0 0 8px}#sheet .row{display:flex;gap:8px;margin-top:14px}#sheet .row>*{flex:1}
 .top .gear{flex:none;width:38px;height:38px;border-radius:50%;background:var(--card);border:1px solid var(--line);font-size:19px;line-height:1}
+.scalebox{background:var(--accent2);border-radius:12px;padding:10px 12px;margin:12px 0 4px}
+.scalebox .qs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.scalebox .qs button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:5px 12px;font:inherit;font-size:14px}
+.scalebox .qs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.scalebox .line{display:flex;gap:6px;align-items:center;margin-top:6px}
+.scalebox .line select{flex:1;min-width:0}.scalebox .line input{width:84px;flex:none}
+.chk{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px;color:var(--mute)}.chk input{width:auto}
 #crop{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px;gap:12px}
 #crop[hidden]{display:none}
 #cw{position:relative;touch-action:none;user-select:none;overflow:hidden;line-height:0}
@@ -183,7 +190,7 @@ async function initStore(){
  const app=fapp=initializeApp(firebaseConfig);
  try{fdb=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){fdb=getFirestore(app)}
  try{await signInAnonymously(getAuth(app))}catch(e){toast("ログインできません。通信状況を確認してください");return}
- onSnapshot(collection(fdb,"spaces",sid,"recipes"),s=>{notes=s.docs.map(d=>d.data()).sort((a,b)=>(b.updated||0)-(a.updated||0));renderList();if(cur&&!$("vDetail").hidden){const n=notes.find(x=>x.id===cur.id);if(n){cur=n;$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n))}}},()=>toast("レシピを読み込めません(Firestoreのルールを確認)"))}
+ onSnapshot(collection(fdb,"spaces",sid,"recipes"),s=>{notes=s.docs.map(d=>d.data()).sort((a,b)=>(b.updated||0)-(a.updated||0));renderList();if(cur&&!$("vDetail").hidden){const n=notes.find(x=>x.id===cur.id);if(n&&JSON.stringify(n)!==JSON.stringify(cur)){cur=n;$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n,detCtl))}}},()=>toast("レシピを読み込めません(Firestoreのルールを確認)"))}
 function shrink(n){let s=JSON.stringify(n).length;for(const im of n.images){if(s<900000)break;s-=im.orig.length;im.orig=""}return n}
 async function putNote(n){
  n.updated=Date.now();n=shrink(JSON.parse(JSON.stringify(n)));
@@ -210,26 +217,87 @@ function renderList(){
   const t=el("div","tx");t.append(el("div","t",n.title),el("div","m",n.meta.slice(0,2).map(m=>m.value).join(" ・ ")));d.append(p,t);d.onclick=()=>openDetail(n);c.appendChild(d)})}
 $("q").oninput=e=>{query=e.target.value;renderList()};
 
+/* ---------- 分量の換算 ---------- */
+const NUM=/(\d+(?:\.\d+)?)\s*と\s*(\d+)\/(\d+)|(\d+)\/(\d+)|(\d+(?:\.\d+)?)|([½¼¾⅓⅔])/g;
+const norm=t=>t.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/／/g,"/").replace(/．/g,".");
+const gval=g=>g[0]!==undefined?+g[0]+ +g[1]/+g[2]:g[3]!==undefined?+g[3]/+g[4]:g[5]!==undefined?+g[5]:({"½":.5,"¼":.25,"¾":.75,"⅓":1/3,"⅔":2/3})[g[6]];
+const UNITS="kg|ml|cc|g|L|カップ|合|杯|個|本|枚|片|切れ|玉|袋|パック|缶|束|房|株|丁|尾|匹|粒";
+const COUNT=/^(個|本|枚|片|切れ|玉|袋|パック|缶|束|房|株|丁|尾|匹|粒)$/;
+function fr(x){
+ if(x<.19)return x>.09?"1/8":"少々";
+ const w=Math.floor(x),r=x-w,C=[[0,""],[.25,"1/4"],[1/3,"1/3"],[.5,"1/2"],[2/3,"2/3"],[.75,"3/4"],[1,""]];
+ let best=0;C.forEach((c,i)=>{if(Math.abs(c[0]-r)<Math.abs(C[best][0]-r))best=i});
+ const W=best===C.length-1?w+1:w,t=C[best][1];
+ return W&&t?W+"と"+t:t?t:String(W)}
+const trim=v=>String(Math.round(v*100)/100);
+function fmt(x,u){
+ if(u==="spoon"||/^(カップ|合|杯)$/.test(u))return fr(x);
+ if(COUNT.test(u))return fr(Math.round(x*2)/2);
+ if(u==="g"||u==="ml"||u==="cc")return String(x>=50?Math.round(x/5)*5:x>=10?Math.round(x):Math.round(x*10)/10);
+ if(u==="kg"||u==="L")return trim(x);
+ return String(Math.round(x*10)/10)}
+function ctxOf(pre,post){
+ if(/^\s*(分|秒|時間|℃|度|cm|mm|回|日|人)/.test(post)||/[A-Za-z0-9]$/.test(pre))return null;
+ const sp=/(大さじ|小さじ)\s*$/.test(pre);
+ const u=sp?"spoon":((post.match(new RegExp("^\\s*("+UNITS+")"))||[])[1]||"");
+ return {u,sp}}
+function scaleText(str,f,mode){
+ if(f===1)return str;
+ return norm(str).replace(NUM,(...a)=>{
+  const whole=a[a.length-1],off=a[a.length-2];
+  const c=ctxOf(whole.slice(0,off),whole.slice(off+a[0].length));
+  if(!c)return a[0];
+  if(mode==="strict"&&!c.u)return a[0];
+  return fmt(gval(a.slice(1,8))*f,c.u)})}
+const ING_RE=/材料|調味|たれ|タレ|ソース|合わせ|下味|つけ汁|具|生地/;
+const isIng=s=>s.type==="list"&&(s.ing!==undefined?!!s.ing:ING_RE.test(s.heading));
+function ingLines(n){
+ const out=[];
+ n.sections.filter(isIng).forEach(s=>s.items.forEach(t=>{
+  const T=norm(t);for(const m of T.matchAll(NUM)){
+   const c=ctxOf(T.slice(0,m.index),T.slice(m.index+m[0].length));if(!c)continue;
+   const v=gval(m.slice(1,8));if(v>0)out.push({text:t,val:v,unit:c.sp?(T.slice(0,m.index).match(/(大さじ|小さじ)\s*$/)[1]):c.u});break}}));
+ return out}
+function scaleBox(n,ctl,ings,redraw){
+ const box=el("div","scalebox");box.appendChild(el("b","","分量調整"));
+ const qs=el("div","qs"),info=el("div","mute"),line=el("div","line"),sel=el("select"),inp=el("input"),unit=el("span","mute");
+ const btns=[];
+ const upd=()=>{btns.forEach(([m,b])=>b.classList.toggle("on",Math.abs(ctl.f-m)<1e-9));
+  info.textContent=ctl.f===1?"元の分量で表示中":"×"+trim(ctl.f)+" に換算中(調味料は味を見ながら調整してください)";redraw()};
+ [.5,1,1.5,2,3].forEach(m=>{const b=el("button","","×"+m);b.onclick=()=>{ctl.f=m;inp.value="";upd()};btns.push([m,b]);qs.appendChild(b)});
+ ings.forEach((x,i)=>{const o=el("option","",x.text);o.value=i;sel.appendChild(o)});
+ const setUnit=()=>{unit.textContent=ings[+sel.value].unit||""};setUnit();
+ sel.onchange=()=>{setUnit();inp.value=""};
+ inp.type="number";inp.inputMode="decimal";inp.placeholder="今ある量";
+ inp.oninput=()=>{const v=parseFloat(inp.value);if(v>0){ctl.f=v/ings[+sel.value].val;upd()}};
+ line.append(sel,inp,unit);
+ box.append(qs,el("div","mute","この材料が、いまこれだけある:"),line,info);upd();return box}
+
 /* ノート表示(詳細・プレビュー共通) */
-function noteBody(n){
+function noteBody(n,ctl){
  const w=el("div","note");const h=imgOf(n,n.hero);
  if(h){const i=new Image();i.className="hero";i.src=h.src;w.appendChild(i)}
  w.appendChild(el("h2","",n.title));if(n.summary)w.appendChild(el("p","sum",n.summary));
  if(n.meta.length){const m=el("div","meta");n.meta.forEach(x=>m.appendChild(el("span","",(x.label?x.label+": ":"")+x.value)));w.appendChild(m)}
- n.sections.forEach(s=>{const d=el("div","sec");d.appendChild(el("h4","",s.heading));
-  if(s.type==="text")s.items.forEach(t=>d.appendChild(el("p","",t)).style.margin="4px 0");
-  else{const l=el(s.type==="steps"?"ol":"ul");s.items.forEach(t=>l.appendChild(el("li","",t)));d.appendChild(l)}
-  const im=imgOf(n,s.img);if(im&&im.id!==n.hero){const i=new Image();i.src=im.src;d.appendChild(i)}
-  w.appendChild(d)});
- if(n.dropped&&n.dropped.length)w.appendChild(el("div","dropped","除外した内容: "+n.dropped.join(" / ")));
+ const secs=el("div");
+ const draw=()=>{secs.innerHTML="";const f=ctl?ctl.f:1;
+  n.sections.forEach(s=>{const d=el("div","sec");d.appendChild(el("h4","",s.heading));
+   const mode=isIng(s)?"loose":"strict",T=t=>scaleText(t,f,mode);
+   if(s.type==="text")s.items.forEach(t=>d.appendChild(el("p","",T(t))).style.margin="4px 0");
+   else{const l=el(s.type==="steps"?"ol":"ul");s.items.forEach(t=>l.appendChild(el("li","",T(t))));d.appendChild(l)}
+   const im=imgOf(n,s.img);if(im&&im.id!==n.hero){const i=new Image();i.src=im.src;d.appendChild(i)}
+   secs.appendChild(d)})};
+ if(ctl){const ings=ingLines(n);if(ings.length)w.appendChild(scaleBox(n,ctl,ings,draw))}
+ w.appendChild(secs);draw();
  return w}
-function toText(n){return [n.title,n.summary,...n.meta.map(m=>m.label+": "+m.value),...n.sections.flatMap(s=>["","■"+s.heading,...s.items.map((t,i)=>s.type==="steps"?(i+1)+". "+t:s.type==="list"?"・"+t:t)])].join("\n")}
+function toText(n,f){f=f||1;return [n.title,n.summary,...n.meta.map(m=>m.label+": "+m.value),...n.sections.flatMap(s=>{const mode=isIng(s)?"loose":"strict";return ["","■"+s.heading,...s.items.map((t,i)=>{t=scaleText(t,f,mode);return s.type==="steps"?(i+1)+". "+t:s.type==="list"?"・"+t:t})]})].join("\n")}
 
 /* 詳細 */
-function openDetail(n){cur=n;$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n));show("vDetail")}
+let detCtl={f:1};
+function openDetail(n){cur=n;detCtl={f:1};$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n,detCtl));show("vDetail")}
 $("detBack").onclick=()=>show("vList");
 $("detEdit").onclick=()=>openEdit(cur,false);
-$("detCopy").onclick=async()=>{try{await navigator.clipboard.writeText(toText(cur));toast("コピーしました")}catch(e){toast("コピーできませんでした")}};
+$("detCopy").onclick=async()=>{try{await navigator.clipboard.writeText(toText(cur,detCtl.f));toast("コピーしました")}catch(e){toast("コピーできませんでした")}};
 let delArm=0;
 $("detDel").onclick=async e=>{if(!delArm){delArm=1;e.target.textContent="もう一度押すと削除";setTimeout(()=>{delArm=0;e.target.textContent="削除"},3000);return}
  delArm=0;e.target.textContent="削除";try{await delNote(cur);toast("削除しました");show("vList")}catch(_){toast("削除に失敗しました")}};
@@ -261,14 +329,14 @@ ${KINDS[kind].hint}
 - 除外するもの: ハッシュタグ、フォロー/いいね誘導、宣伝・広告、コメント欄、UI部品(ボタン、ステータスバー、アカウント名)、無関係な写真。
 - 画像内の文字も読み取って内容に統合する。本文と画像で重複があれば自然に統合する。書かれていない情報を創作しない。
 - 採用する写真は本当に必要なものだけ(完成写真・手順を示す写真など)。不要な余白やUIが大きい場合は crop(0〜1の正規化座標 x,y,w,h)で必要部分だけ切り抜く。全体が必要なら crop は null。文字だけの画像は写真として採用しない(情報は文章に取り込む)。
+- 材料・調味料などの分量リストのセクションは ing:true にし、各行を「名前 分量」(例: 豚ひき肉 200g / 醤油 大さじ1 / 塩 少々)で書く。分量が元の投稿に無ければ書かない。調味料は材料と同じセクションにまとめてよい。それ以外は ing:false。
 - hero はノートの代表写真の画像番号(なければ null)。sections[].image は、そのセクションに添える採用画像の番号(なければ null)。同じ画像を複数に使わない。
 
 出力は次のJSONのみ:
 {"title":string,"summary":"一行の説明","meta":[{"label":string,"value":string}],
-"sections":[{"heading":string,"type":"list"|"steps"|"text","items":[string],"image":number|null}],
+"sections":[{"heading":string,"type":"list"|"steps"|"text","items":[string],"ing":boolean,"image":number|null}],
 "hero":number|null,
-"images":[{"index":number,"crop":{"x":number,"y":number,"w":number,"h":number}|null}],
-"dropped":["除外した内容の短い説明"]}
+"images":[{"index":number,"crop":{"x":number,"y":number,"w":number,"h":number}|null}]}
 
 本文テキスト:
 """
@@ -315,10 +383,10 @@ function build(r){
   images.push({id,crop:c,orig:scaled(f.img,720).toDataURL("image/jpeg",.55),src:scaled(f.img,560,c).toDataURL("image/jpeg",.7)})}
  const used=new Set();
  const sections=(r.sections||[]).map(s=>{let id=map[s.image]||null;if(id&&(used.has(id)||id===map[r.hero]))id=null;if(id)used.add(id);
-  return {heading:String(s.heading||""),type:["list","steps","text"].includes(s.type)?s.type:"text",items:(s.items||[]).map(String),img:id}});
+  return {heading:String(s.heading||""),type:["list","steps","text"].includes(s.type)?s.type:"text",items:(s.items||[]).map(String),ing:!!s.ing,img:id}});
  return {id:Date.now(),kind,title:String(r.title||"無題"),summary:String(r.summary||""),
   meta:(r.meta||[]).filter(m=>m&&m.value).map(m=>({label:String(m.label||""),value:String(m.value)})),
-  images,hero:map[r.hero]||(images[0]&&images[0].id)||null,sections,dropped:(r.dropped||[]).map(String),created:Date.now()}}
+  images,hero:map[r.hero]||(images[0]&&images[0].id)||null,sections,created:Date.now()}}
 
 /* ---------- 編集 ---------- */
 function openEdit(n,isNew){draft=JSON.parse(JSON.stringify(n));draftNew=isNew;renderEdit();show("vEdit")}
@@ -346,6 +414,7 @@ function renderEdit(){
   const h=el("div","shead");const ty=el("select");[["list","箇条書き"],["steps","番号つき手順"],["text","文章"]].forEach(([v,l])=>{const o=el("option","",l);o.value=v;if(v===s.type)o.selected=true;ty.appendChild(o)});ty.onchange=()=>s.type=ty.value;
   h.append(inp(s.heading,"見出し",v=>s.heading=v),ty);c.appendChild(h);
   const ta=el("textarea");ta.value=s.items.join("\n");ta.rows=Math.max(3,s.items.length+1);ta.oninput=()=>{s.items=ta.value.split("\n").map(x=>x.trim()).filter(Boolean)};c.append(ta,el("div","mute","1行=1項目"));
+  const ck=el("label","chk"),cb=el("input");cb.type="checkbox";cb.checked=isIng(s);cb.onchange=()=>s.ing=cb.checked;ck.append(cb,el("span","","分量調整の対象(材料・調味料のリスト)"));c.appendChild(ck);
   const ps=el("select");ps.style.marginTop="8px";const o0=el("option","","写真なし");o0.value="";ps.appendChild(o0);d.images.forEach((im,j)=>{const o=el("option","","写真"+(j+1));o.value=im.id;if(s.img===im.id)o.selected=true;ps.appendChild(o)});ps.onchange=()=>s.img=ps.value||null;
   const r=el("div","erow");r.style.marginTop="8px";
   const up=el("button","ghost","↑");up.onclick=()=>{if(i){[d.sections[i-1],d.sections[i]]=[d.sections[i],d.sections[i-1]];renderEdit()}};
