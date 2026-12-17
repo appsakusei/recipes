@@ -146,7 +146,7 @@ textarea{resize:vertical}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
-import { initializeAppCheck, ReCaptchaV3Provider } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app-check.js";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app-check.js";
 import { getAI, getGenerativeModel, GoogleAIBackend } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 const firebaseConfig = {
@@ -189,7 +189,7 @@ async function initStore(){
  if(!cfg.code)await setupFlow();
  sid=(await sha("space:"+cfg.code)).slice(0,32);
  const app=fapp=initializeApp(firebaseConfig);
- try{initializeAppCheck(app,{provider:new ReCaptchaV3Provider("6LdmqkkuAAAAAF45Cs1fX8lFS-xe1ZH6_o2g6n3-"),isTokenAutoRefreshEnabled:true})}catch(e){}
+ try{initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider("6LeJSEkuAAAAAJe-UNaljP7SVGiUAhdPdMTKV2y8"),isTokenAutoRefreshEnabled:true})}catch(e){}
  try{fdb=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){fdb=getFirestore(app)}
  try{await signInAnonymously(getAuth(app))}catch(e){toast("ログインできません。通信状況を確認してください");return}
  onSnapshot(collection(fdb,"spaces",sid,"recipes"),s=>{notes=s.docs.map(d=>d.data()).sort((a,b)=>(b.updated||0)-(a.updated||0));renderList();if(cur&&!$("vDetail").hidden){const n=notes.find(x=>x.id===cur.id);if(n&&JSON.stringify(n)!==JSON.stringify(cur)){cur=n;$("detBody").innerHTML="";$("detBody").appendChild(noteBody(n,detCtl))}}},()=>toast("レシピを読み込めません(Firestoreのルールを確認)"))}
